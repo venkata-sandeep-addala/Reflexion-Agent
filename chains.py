@@ -8,10 +8,10 @@ from langchain.messages import HumanMessage
 from langchain_groq import ChatGroq
 from langchain_core.output_parsers import JsonOutputParser, PydanticOutputParser
 
-from schemas import AnswerQuestion
+from schemas import AnswerQuestion, ReviseAnswer
 
 
-parser = JsonOutputParser()
+parser = JsonOutputParser(return_id=True)
 pydantic_parser = PydanticOutputParser(pydantic_object=AnswerQuestion)
 
 actor_prompt_template = ChatPromptTemplate.from_messages([
@@ -22,7 +22,7 @@ actor_prompt_template = ChatPromptTemplate.from_messages([
 
             1. {first_instruction}
             2. Reflect and critique your answer. Be severe to maximize improvement.
-            3. Recommend search queries to research information and improve your answer.""",
+            3. Recommend only 1 search query to research information and improve your answer.""",
         ),
     MessagesPlaceholder(variable_name="messages"),
     ("system", "Answer the user's question above using the required format."),
@@ -32,9 +32,20 @@ actor_prompt_template = ChatPromptTemplate.from_messages([
 first_responder_prompt_template = actor_prompt_template.partial(first_instruction = "Provide a detailed ~250 word answer.")
 
 
-llm = ChatGroq(model="llama3.3-70b-versatile").bind_tools(tools=[AnswerQuestion], tool_choice="AnswerQuestion")
+llm = ChatGroq(model="llama-3.3-70b-versatile", max_tokens=500)
 
-first_responder = first_responder_prompt_template | llm 
+first_responder = first_responder_prompt_template | llm.bind_tools(tools=[AnswerQuestion], tool_choice="AnswerQuestion")
+
+revise_instructions = """Revise your previous answer using the new information.
+    - You should use the previous critique to add important information to your answer.
+        - You MUST include numerical citations in your revised answer to ensure it can be verified.
+        - Add a "References" section to the bottom of your answer (which does not count towards the word limit). In form of:
+            - [1] https://example.com
+            - [2] https://example.com
+    - You should use the previous critique to remove superfluous information from your answer and make SURE it is not more than 250 words.
+"""
+
+revisor = actor_prompt_template.partial(first_instruction = revise_instructions) | llm.bind_tools(tools=[ReviseAnswer], tool_choice="ReviseAnswer")
 
 
 
